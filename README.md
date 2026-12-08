@@ -210,11 +210,62 @@ easy to change:
 | Prometheus without persistent volumes | Avoids EBS volumes and the CSI driver | EBS-backed storage or Amazon Managed Prometheus |
 | S3 state bucket without versioning | Kept minimal | Turn versioning on (`-EnableVersioning`) |
 | Public subnets for CI instances | No second NAT or VPN needed | Private subnets behind a bastion/SSM or VPN |
-| Trivy report-only | Builds aren't blocked by base-image CVEs in a lab | `--exit-code 1` for HIGH/CRITICAL |
+| Trivy report-only | The lab's goal is to deploy; findings are visible in every build | Block CRITICAL findings that have a fix; reviewed `.trivyignore` for agreed exceptions |
 
 Rough running cost while everything is up: about USD 0.50/hour (EKS control plane, NAT
 Gateway, EC2 instances, RDS). Tear down when not in use: see the
 [redeploy runbook](docs/redeploy-runbook.md).
+
+---
+
+## Engineering Decisions
+
+Choices made on purpose, with the trade-off each one accepts.
+
+### Terraform runs from a terminal, not from CI
+
+Infrastructure changes are planned and applied from the engineer's terminal or IDE, not by
+Jenkins. This follows advice from a mentor and principal architect: infrastructure should
+change only where it can be controlled directly.
+
+- A person reads every `terraform plan` before `apply`.
+- No long-lived AWS credentials for infrastructure live in the CI system.
+- S3 state locking already stops two people changing the same stack at once.
+
+**Trade-off:** plans are not attached to pull requests for review. If the team grows, a
+**plan-only** CI job (never `apply`) would add reviewable plans without giving up this
+control.
+
+### Trivy reports, it doesn't block
+
+In this lab, Trivy runs on every image and prints its findings in the build log, but it
+does not stop the build: the goal is to deploy and exercise the whole pipeline.
+
+In production, responsibility is split:
+
+- **The platform sets the gate:** the pipeline fails on CRITICAL findings that have a fix
+  available, with a reviewed `.trivyignore` for agreed exceptions.
+- **Developers own the fixes:** updating dependencies and base images, and justifying any
+  exception.
+
+### Versions and dependencies are the next phase
+
+Most versions are pinned (ArgoCD, Helm charts, Trivy, SonarQube, plugins, Maven
+dependencies), so a rebuild installs the same software every time. Some are now behind
+current releases, notably EKS 1.32, Tomcat 9 (`javax.servlet`) and the Terraform AWS
+provider 5.x. Upgrading them is the next phase of the project, done like this:
+
+1. **One change at a time,** each followed by a proof run: pipeline green, `/health`
+   returning 200, no alerts firing.
+2. **Lowest risk first:**
+   1. Terraform providers and Helm chart versions
+   2. EKS, one minor version at a time: control plane, then add-ons, then nodes
+   3. Java and Maven dependencies
+   4. Tomcat 9 to 10/11 last, because it means moving the code from `javax.servlet` to
+      `jakarta.servlet`
+3. **Proposed, not hunted for:** Dependabot or Renovate opens the upgrade pull requests.
+   Renovate can also update the Helm chart versions in the ArgoCD Applications.
+4. **Recorded:** what broke and why for each upgrade is written down.
 
 ---
 
@@ -321,7 +372,7 @@ This is a personal lab configuration. Before any production use:
 - Use private subnets for CI platform EC2 instances
 - Serve the app over HTTPS (domain + ACM certificate on an ALB); it is plain HTTP today
 - RDS: enable deletion protection, a final snapshot, longer backups and Multi-AZ
-- Make Trivy a blocking gate (`--exit-code 1`) and add a promotion step for prod
+- Make Trivy a blocking gate for CRITICAL findings that have a fix, and add a promotion step for prod
 
 ---
 
