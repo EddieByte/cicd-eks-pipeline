@@ -7,6 +7,11 @@ deploy and alert notifications in Slack.
 
 → [Architecture](docs/architecture.md) · [Redeploy runbook](docs/redeploy-runbook.md) · [Monitoring & Slack](docs/monitoring-setup.md)
 
+![End-to-end CI/CD and GitOps architecture on AWS EKS](docs/blog/images/00-architecture.png)
+
+*Three stages: set up CI (Terraform + Ansible), set up EKS + ArgoCD, then every `git push`
+flows through Jenkins to Git, and ArgoCD makes the cluster match it.*
+
 ---
 
 ## What This Project Demonstrates
